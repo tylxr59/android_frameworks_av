@@ -20,6 +20,7 @@
 
 #include "FLACDecoder.h"
 #include "MatroskaExtractor.h"
+#include "CorelessDts.h"
 #include "common/webmids.h"
 
 #include <media/stagefright/DataSourceBase.h>
@@ -1942,6 +1943,7 @@ status_t MatroskaExtractor::initTrackInfo(
 }
 
 void MatroskaExtractor::addTracks() {
+    int dtsEntryBudget = 32;  // shared across tracks, first cluster only
     const mkvparser::Tracks *tracks = mSegment->GetTracks();
 
     AMediaFormat *meta = nullptr;
@@ -2176,7 +2178,17 @@ void MatroskaExtractor::addTracks() {
                 } else if (!strcmp("A_EAC3", codecID)) {
                     AMediaFormat_setString(meta, AMEDIAFORMAT_KEY_MIME, MEDIA_MIMETYPE_AUDIO_EAC3);
                 } else if (!strcmp("A_DTS", codecID)) {
-                    AMediaFormat_setString(meta, AMEDIAFORMAT_KEY_MIME, MEDIA_MIMETYPE_AUDIO_DTS);
+                    // Never probe encrypted, header-stripped or streaming inputs.
+                    const bool lossless = !mIsWebm && !isLiveStreaming() &&
+                            !(mDataSource->flags() & (DataSourceBase::kWantsPrefetching |
+                                                      DataSourceBase::kIsCachingDataSource)) &&
+                            track->GetContentEncodingCount() == 0 &&
+                            coreless_dts::probe(mSegment->GetFirst(), track->GetNumber(),
+                                    dtsEntryBudget, [this](int64_t pos, uint8_t* data, size_t n) {
+                                        return mDataSource->readAt(pos, data, n) == ssize_t(n);
+                                    });
+                    AMediaFormat_setString(meta, AMEDIAFORMAT_KEY_MIME,
+                            lossless ? MEDIA_MIMETYPE_AUDIO_DTS_HD : MEDIA_MIMETYPE_AUDIO_DTS);
                 } else if (!strcmp("A_DTS/LOSSLESS", codecID)) {
                     AMediaFormat_setString(meta, AMEDIAFORMAT_KEY_MIME, MEDIA_MIMETYPE_AUDIO_DTS_HD);
                 } else if (!strcmp("A_FLAC", codecID)) {

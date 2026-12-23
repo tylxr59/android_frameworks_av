@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Run from Android root. Optional arguments are the matched MKV fixtures.
+set -eu
+tests=frameworks/av/media/module/extractors/mkv/tests
+web=external/libwebm
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cxx=${CXX:-clang++}
+# libstdc++'s test-only Mersenne Twister relies on unsigned wrap.
+echo 'src:*/bits/random.tcc' > "$tmp/ignore"
+"$cxx" -std=c++17 -O2 -I"$web" -I"$tests/.." -Wall -Wextra -Werror \
+    -fsanitize=signed-integer-overflow,unsigned-integer-overflow \
+    -fsanitize-ignorelist="$tmp/ignore" -fno-sanitize-recover=all \
+    -c "$tests/CorelessDtsTest.cpp" -o "$tmp/test.o"
+g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all -I"$web" \
+    "$tmp/test.o" "$web"/mkvparser/{mkvreader,mkvparser}.cc -o "$tmp/test"
+"$tmp/test" "$@"
