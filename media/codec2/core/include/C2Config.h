@@ -472,6 +472,12 @@ enum : uint32_t {
 enum C2Config::profile_t : uint32_t {
     PROFILE_UNUSED = 0,                         ///< profile is not used by this media type
 
+    // Preserve the SDK values previously passed through by Codec2InfoBuilder
+    // for DTS-HD components without a profile mapper.
+    PROFILE_DTS_HD_HRA = 1,
+    PROFILE_DTS_HD_LBR = 2,
+    PROFILE_DTS_HD_MA = 4,
+
     // AAC (MPEG-2 Part 7 and MPEG-4 Part 3) profiles
     PROFILE_AAC_LC = _C2_PL_AAC_BASE,           ///< AAC Low-Complexity
     PROFILE_AAC_MAIN,                           ///< AAC Main

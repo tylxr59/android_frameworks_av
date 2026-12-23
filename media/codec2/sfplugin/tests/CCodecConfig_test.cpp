@@ -15,6 +15,7 @@
  */
 
 #include "CCodecConfig.h"
+#include "Codec2Mapper.h"
 
 #include <set>
 
@@ -287,6 +288,18 @@ public:
                                     .build());
                 }
 
+                if (!isEncoder && inputMediaType == MIMETYPE_AUDIO_DTS_HD) {
+                    addParameter(
+                            DefineParam(mInputProfileLevel, C2_PARAMKEY_PROFILE_LEVEL)
+                            .withDefault(new C2StreamProfileLevelInfo::input(
+                                    0u, PROFILE_UNUSED, LEVEL_UNUSED))
+                            .withFields({
+                                C2F(mInputProfileLevel, profile).any(),
+                                C2F(mInputProfileLevel, level).any(),
+                            })
+                            .withSetter(Setter<C2StreamProfileLevelInfo::input>)
+                            .build());
+                }
                 // TODO: more SDK params
             }
         private:
@@ -685,6 +698,67 @@ TEST_F(CCodecConfigTest, DataspaceUpdate) {
             << "mOutputFormat = " << mConfig.mOutputFormat->debugString().c_str();
     EXPECT_EQ(COLOR_TRANSFER_ST2084, transfer)
             << "mOutputFormat = " << mConfig.mOutputFormat->debugString().c_str();
+}
+
+// Product integration check. Run explicitly on a build with the optional store.
+TEST(DtsHdDiscovery, DISABLED_FfmpegInterface) {
+    auto intf = Codec2Client::CreateInterfaceByName("c2.ffmpeg.dts.hd.decoder");
+    ASSERT_NE(nullptr, intf);
+    C2StreamProfileLevelInfo::input pl(0u);
+    for (auto profile : {C2Config::PROFILE_DTS_HD_HRA, C2Config::PROFILE_DTS_HD_MA,
+                         C2Config::PROFILE_DTS_HD_HRA}) {
+        std::vector<C2FieldSupportedValuesQuery> profiles = {
+            C2FieldSupportedValuesQuery::Possible(C2ParamField(&pl, &pl.profile))};
+        ASSERT_EQ(C2_OK, intf->querySupportedValues(profiles, C2_DONT_BLOCK));
+        ASSERT_EQ(C2_OK, profiles[0].status);
+        ASSERT_EQ(C2FieldSupportedValues::VALUES, profiles[0].values.type);
+        ASSERT_EQ(2u, profiles[0].values.values.size());
+        std::set<uint32_t> values;
+        for (auto value : profiles[0].values.values) values.insert(value.ref<uint32_t>());
+        EXPECT_EQ((std::set<uint32_t>{DTS_HDProfileHRA, DTS_HDProfileMA}), values);
+
+        pl.profile = profile;
+        std::vector<std::unique_ptr<C2SettingResult>> failures;
+        ASSERT_EQ(C2_OK, intf->config({&pl}, C2_DONT_BLOCK, &failures));
+        ASSERT_TRUE(failures.empty());
+        ASSERT_EQ(profile, pl.profile);
+        std::vector<C2FieldSupportedValuesQuery> levels = {
+            C2FieldSupportedValuesQuery::Current(C2ParamField(&pl, &pl.level))};
+        ASSERT_EQ(C2_OK, intf->querySupportedValues(levels, C2_DONT_BLOCK));
+        ASSERT_EQ(C2_OK, levels[0].status);
+        ASSERT_EQ(C2FieldSupportedValues::VALUES, levels[0].values.type);
+        ASSERT_EQ(1u, levels[0].values.values.size());
+        EXPECT_EQ(0u, levels[0].values.values.front().ref<uint32_t>());
+    }
+    pl.profile = C2Config::PROFILE_DTS_HD_LBR;
+    std::vector<std::unique_ptr<C2SettingResult>> failures;
+    EXPECT_NE(C2_OK, intf->config({&pl}, C2_DONT_BLOCK, &failures));
+    EXPECT_FALSE(failures.empty());
+}
+
+TEST_F(CCodecConfigTest, DtsHdDecoderProfiles) {
+    init(C2Component::DOMAIN_AUDIO, C2Component::KIND_DECODER, MIMETYPE_AUDIO_DTS_HD);
+    ASSERT_EQ(OK, mConfig.initialize(mReflector, mConfigurable));
+    auto mapper = C2Mapper::GetProfileLevelMapper(MIMETYPE_AUDIO_DTS_HD);
+    ASSERT_NE(nullptr, mapper);
+    for (int32_t sdk : {DTS_HDProfileHRA, DTS_HDProfileMA, DTS_HDProfileLBR}) {
+        sp<AMessage> format{new AMessage};
+        format->setInt32(KEY_PROFILE, sdk);
+        std::vector<std::unique_ptr<C2Param>> update;
+        ASSERT_EQ(OK, mConfig.getConfigUpdateFromSdkParams(
+                mConfigurable, format, D::ALL, C2_MAY_BLOCK, &update));
+        auto pl = FindParam<C2StreamProfileLevelInfo::input>(update);
+        ASSERT_NE(nullptr, pl);
+        EXPECT_EQ(static_cast<uint32_t>(sdk), static_cast<uint32_t>(pl->profile));
+        EXPECT_EQ(LEVEL_UNUSED, pl->level);
+        int32_t result = 0;
+        ASSERT_TRUE(mapper->mapProfile(pl->profile, &result));
+        EXPECT_EQ(sdk, result);
+    }
+    C2Config::profile_t profile = PROFILE_UNUSED;
+    EXPECT_FALSE(mapper->mapProfile(128, &profile));
+    ASSERT_TRUE(mapper->mapProfile(0x70000001, &profile));
+    EXPECT_EQ(0x70000001u, static_cast<uint32_t>(profile));
 }
 
 typedef std::tuple<std::string, C2Config::profile_t, int32_t> HdrProfilesParams;
