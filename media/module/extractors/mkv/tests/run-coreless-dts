@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Run from Android root. Optional arguments are the matched MKV fixtures.
+set -eu
+tests=frameworks/av/media/module/extractors/mkv/tests
+web=external/libwebm
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cxx=${CXX:-clang++}
+# libstdc++'s test-only Mersenne Twister relies on unsigned wrap.
+echo 'src:*/bits/random.tcc' > "$tmp/ignore"
+"$cxx" -std=c++17 -O2 -I"$web" -I"$tests/.." -Wall -Wextra -Werror \
+    -fsanitize=signed-integer-overflow,unsigned-integer-overflow \
+    -fsanitize-ignorelist="$tmp/ignore" -fno-sanitize-recover=all \
+    -c "$tests/CorelessDtsTest.cpp" -o "$tmp/test.o"
+g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all -I"$web" \
+    "$tmp/test.o" "$web"/mkvparser/{mkvreader,mkvparser}.cc -o "$tmp/test"
+"$tmp/test" "$@"
+
+# To generate multi-track fixtures, set DTS_CORE and DTS_XLL to single-track
+# MKVs (48 kHz, 512 samples/core packet). For example, remux dcadec FATE
+# core_51_24_48_768_0 and xll_51_24_48_none separately with:
+# ffmpeg -i NAME.dtshd -c:a copy -f dts NAME.dts
+# ffmpeg -f dts -i NAME.dts -c:a copy NAME.mkv
+if [[ -n ${DTS_CORE:-} || -n ${DTS_XLL:-} ]]; then
+    ffmpeg -v error -stream_loop 4 -i "$DTS_CORE" -itsoffset 0.165 -i "$DTS_CORE" \
+        -itsoffset 0.172 -i "$DTS_XLL" -map 0:a -map 1:a -map 2:a \
+        -c copy -cluster_size_limit 1000000 "$tmp/multi.mkv"
+    ffmpeg -v error -i "$tmp/multi.mkv" -map 0:0 -map 0:2 -map 0:1 \
+        -c copy -cluster_size_limit 1000000 "$tmp/reordered.mkv"
+    for entry in 32 33; do
+        ffmpeg -v error -stream_loop 6 -i "$DTS_CORE" -itsoffset "0.$((entry + 1))" \
+            -i "$DTS_XLL" -map 0:a -map 1:a -c copy -cluster_size_limit 1000000 \
+            "$tmp/entry$entry.mkv"
+    done
+    "$tmp/test" "$tmp"/{multi,reordered,entry32,entry33}.mkv
+fi
