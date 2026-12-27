@@ -35,6 +35,12 @@ using namespace android;
 
 namespace {
 
+ALookup<C2Config::profile_t, int32_t> sDtsHdProfiles = {
+    { C2Config::PROFILE_DTS_HD_HRA, DTS_HDProfileHRA },
+    { C2Config::PROFILE_DTS_HD_LBR, DTS_HDProfileLBR },
+    { C2Config::PROFILE_DTS_HD_MA,  DTS_HDProfileMA },
+};
+
 ALookup<C2Config::profile_t, int32_t> sAacProfiles = {
     { C2Config::PROFILE_AAC_LC,         AACObjectLC },
     { C2Config::PROFILE_AAC_MAIN,       AACObjectMain },
@@ -698,6 +704,27 @@ struct AacProfileLevelMapper : ProfileLevelMapperHelper {
     }
 };
 
+// DTS-HD has no levels or HDR metadata.
+struct DtsHdProfileLevelMapper : ProfileLevelMapperHelper {
+    virtual bool simpleMap(C2Config::level_t, int32_t *to) {
+        *to = 0;
+        return true;
+    }
+    virtual bool simpleMap(int32_t, C2Config::level_t *to) {
+        *to = C2Config::LEVEL_UNUSED;
+        return true;
+    }
+    virtual bool simpleMap(C2Config::profile_t from, int32_t *to) {
+        return sDtsHdProfiles.map(from, to);
+    }
+    virtual bool simpleMap(int32_t from, C2Config::profile_t *to) {
+        return sDtsHdProfiles.map(from, to);
+    }
+    virtual bool mapHdrFormat(int32_t, C2Config::hdr_format_t*) override {
+        return false;
+    }
+};
+
 struct AvcProfileLevelMapper : ProfileLevelMapperHelper {
     virtual bool simpleMap(C2Config::level_t from, int32_t *to) {
         return sAvcLevels.map(from, to);
@@ -1010,6 +1037,8 @@ C2Mapper::GetProfileLevelMapper(std::string mediaType) {
     std::transform(mediaType.begin(), mediaType.end(), mediaType.begin(), ::tolower);
     if (mediaType == MIMETYPE_AUDIO_AAC) {
         return std::make_shared<AacProfileLevelMapper>();
+    } else if (mediaType == MIMETYPE_AUDIO_DTS_HD) {
+        return std::make_shared<DtsHdProfileLevelMapper>();
     } else if (mediaType == MIMETYPE_VIDEO_AVC) {
         return std::make_shared<AvcProfileLevelMapper>();
     } else if (mediaType == MIMETYPE_VIDEO_DOLBY_VISION) {
