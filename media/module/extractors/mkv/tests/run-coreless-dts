@@ -23,13 +23,22 @@ g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all -I"$web" \
 # ffmpeg -i NAME.dtshd -c:a copy -f dts NAME.dts
 # ffmpeg -f dts -i NAME.dts -c:a copy NAME.mkv
 if [[ -n ${DTS_CORE:-} || -n ${DTS_XLL:-} ]]; then
-    ffmpeg -v error -stream_loop 4 -i "$DTS_CORE" -itsoffset 0.165 -i "$DTS_CORE" \
-        -itsoffset 0.172 -i "$DTS_XLL" -map 0:a -map 1:a -map 2:a \
+    # Limit the number of core packets before XLL explicitly. Loop timestamps
+    # can round differently between FFmpeg versions near a packet boundary.
+    core_prefix() {
+        ffmpeg -v error -stream_loop -1 -i "$DTS_CORE" -map 0:a:0 \
+            -frames:a "$1" -c copy "$tmp/core-$1.mkv"
+    }
+    core_prefix 17
+    core_prefix 1
+    ffmpeg -v error -i "$tmp/core-17.mkv" -itsoffset 0.16 -i "$tmp/core-1.mkv" \
+        -itsoffset 0.25 -i "$DTS_XLL" -map 0:a -map 1:a -map 2:a \
         -c copy -cluster_size_limit 1000000 "$tmp/multi.mkv"
     ffmpeg -v error -i "$tmp/multi.mkv" -map 0:0 -map 0:2 -map 0:1 \
         -c copy -cluster_size_limit 1000000 "$tmp/reordered.mkv"
     for entry in 32 33; do
-        ffmpeg -v error -stream_loop 6 -i "$DTS_CORE" -itsoffset "0.$((entry + 1))" \
+        core_prefix "$((entry - 1))"
+        ffmpeg -v error -i "$tmp/core-$((entry - 1)).mkv" -itsoffset 0.5 \
             -i "$DTS_XLL" -map 0:a -map 1:a -c copy -cluster_size_limit 1000000 \
             "$tmp/entry$entry.mkv"
     done
